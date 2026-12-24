@@ -1736,6 +1736,13 @@ class NPUWorker(GPUWorker):
             logger.error("query NPU card %s for rank %s fail: %s", card_id, self.local_rank, e)
         return
 
+    def set_relief_mode(self, mode: str):
+        """Switch the EP8 benchmark at a request boundary."""
+        from vllm_ascend.ops.fused_moe.relief import native8
+
+        torch.npu.synchronize()
+        return native8.switch(mode)
+
 
 def resolve_card_id_for_health(visible_device_id: int) -> tuple[int | None, str | None]:
     """Map the bound device's chip Phy-ID to the card ID used by npu-smi."""

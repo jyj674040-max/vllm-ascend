@@ -525,6 +525,13 @@ def apply_static_rows_to_model(
     model_config: Any | None = None,
     model_name: str | None = None,
 ) -> None:
+    from vllm_ascend.ascend_config import is_relief_enabled
+
+    relief = is_relief_enabled()
+    if relief:
+        from vllm_ascend.ops.fused_moe.relief import native8
+
+        native8.prepare(rows, ep_size)
     p2l_cpu = torch.tensor(rows, dtype=torch.long, device="cpu")
     l2p_cpu, rep_cpu = _upstream_eplb_state.compute_logical_maps(p2l_cpu, moe_model.num_logical_experts)
     pad = (moe_model.num_redundant_experts + 1) - l2p_cpu.shape[-1]
@@ -545,6 +552,9 @@ def apply_static_rows_to_model(
     slots_per_rank = num_phys // ep_size
     start = ep_rank * slots_per_rank
     for idx, (layer, row) in enumerate(zip(moe_model.moe_layers, rows)):
+        if relief:
+            getattr(layer, "routed_experts", layer).relief_layer_idx = idx
+            layer.relief_layer_idx = idx
         slot_slice = row[start : start + slots_per_rank]
         getattr(layer, "routed_experts", layer)._static_logical_to_local_slot = {
             eid: slot for slot, eid in enumerate(slot_slice)

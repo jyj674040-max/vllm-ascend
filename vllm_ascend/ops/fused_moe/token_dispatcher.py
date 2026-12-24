@@ -257,7 +257,13 @@ class TokenDispatcherWithMC2(MoETokenDispatcher[MoEMC2CombineMetadata]):
         token_dispatch_input: MoETokenDispatchInput,
     ):
         kwargs_mc2 = self.get_dispatch_mc2_kwargs(token_dispatch_input)
-        output = torch_npu.npu_moe_distribute_dispatch_v2(**kwargs_mc2)
+        if token_dispatch_input.relief_layer_idx >= 0:
+            from vllm_ascend.ops.fused_moe.relief import native8
+
+            output, combine_ids = native8.dispatch(kwargs_mc2, token_dispatch_input.relief_layer_idx)
+        else:
+            output = torch_npu.npu_moe_distribute_dispatch_v2(**kwargs_mc2)
+            combine_ids = token_dispatch_input.topk_ids
         # comm_stream.wait_stream(torch.npu.current_stream())
         (
             expand_x,
@@ -276,7 +282,7 @@ class TokenDispatcherWithMC2(MoETokenDispatcher[MoEMC2CombineMetadata]):
             group_list=expert_token_nums,
             group_list_type=group_list_type,
             combine_metadata=MoEMC2CombineMetadata(
-                topk_ids=token_dispatch_input.topk_ids,
+                topk_ids=combine_ids,
                 topk_weights=token_dispatch_input.topk_weights,
                 expert_map=token_dispatch_input.routing.expert_map,
                 ep_recv_counts=ep_recv_counts,

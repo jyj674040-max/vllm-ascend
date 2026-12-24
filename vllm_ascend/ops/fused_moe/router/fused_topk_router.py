@@ -179,6 +179,11 @@ class AscendFusedTopKRouter(AscendGroupedTopKRouter):
         )
 
     def _can_fuse_gating_map(self) -> bool:
+        from vllm_ascend.ascend_config import is_relief_enabled
+
+        if is_relief_enabled():
+            # Both benchmark arms use the same separate static EPLB map.
+            return False
         if self.eplb_state is None or self.capture_fn is not None:
             return False
         if not enable_custom_op() or not hasattr(torch.ops._C_ascend, "moe_gating_top_k_hash"):

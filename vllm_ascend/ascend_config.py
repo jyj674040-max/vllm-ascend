@@ -338,7 +338,9 @@ def validate_expert_placement_path(path: Any, field_name: str = "eplb_config.exp
 # Keys of additional_config.eplb_config (and of its stair_config) that the
 # Model Runner V2 EPLB supports. Any other key is warned about and left out of
 # the typed config.
-_V2_EPLB_CONFIG_FIELDS = frozenset({"load_collection_phase", "mode", "expert_placement_path", "stair_config"})
+_V2_EPLB_CONFIG_FIELDS = frozenset(
+    {"load_collection_phase", "mode", "expert_placement_path", "stair_config", "relief_passes"}
+)
 _V2_STAIR_CONFIG_FIELDS = frozenset(StairConfig.__dataclass_fields__)
 
 
@@ -352,6 +354,7 @@ class EplbConfig:
     mode: Literal["dynamic", "static"] = "dynamic"
     stair_config: StairConfig = dataclasses.field(default_factory=StairConfig)
     expert_placement_path: str | None = None
+    relief_passes: int = Field(default=0, strict=True, ge=0, le=1)
 
     @classmethod
     def from_additional_config(cls, eplb_config: Any) -> EplbConfig:
@@ -1317,6 +1320,13 @@ class AscendConfig:
         applied by the platform afterwards, once this config exists.
         """
         parallel_config = vllm_config.parallel_config
+        if self.eplb_config.relief_passes and not is_draft_config_context():
+            if self.eplb_config.mode != "static" or not parallel_config.enable_eplb:
+                raise ValueError("Relief requires static EPLB.")
+            if parallel_config.enable_fault_tolerance or self.enable_force_eplb:
+                raise ValueError("Relief is incompatible with elastic EP or synthetic routing.")
+            if parallel_config.eplb_config.num_redundant_experts != 16 or not vllm_config.model_config.enforce_eager:
+                raise ValueError("The Relief EP8 benchmark requires 16 redundant experts and eager execution.")
         if not parallel_config.enable_eplb and not is_draft_config_context():
             # Disabled drafts inherit the target-only settings below but never
             # collect EPLB load. Keep target validation strict.
@@ -2459,6 +2469,12 @@ def clear_ascend_config():
     from vllm_ascend.utils import clear_enable_sp
 
     clear_enable_sp()
+
+
+def is_relief_enabled() -> bool:
+    """Use the experimental EP8 benchmark only for opted-in target models."""
+    eplb = getattr(_ASCEND_CONFIG, "eplb_config", None)
+    return getattr(eplb, "relief_passes", 0) == 1 and not is_draft_config_context()
 
 
 def get_ascend_config():

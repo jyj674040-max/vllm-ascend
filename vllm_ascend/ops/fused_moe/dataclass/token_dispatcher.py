@@ -42,6 +42,7 @@ class MoEMC2CombineMetadata:
     assist_info_for_combine: torch.Tensor
     expand_scales: torch.Tensor | None
     quant: MoEQuantParams
+    relief_layer_idx: int = -1
     mc2_mask: torch.Tensor | None = None
 
 
@@ -94,4 +95,5 @@ def build_token_dispatch_input(
         topk_ids=fused_experts_input.topk_ids,
         routing=fused_experts_input.routing,
         quant=fused_experts_input.quant,
+        relief_layer_idx=getattr(fused_experts_input.layer, "relief_layer_idx", -1),
     )
