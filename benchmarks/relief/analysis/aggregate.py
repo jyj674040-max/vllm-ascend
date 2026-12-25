@@ -130,8 +130,20 @@ def compare(key, parts, seed, ns=5000, m0="default", m1="fast"):
     return result
 
 
+def compact_comparison():
+    records = rows("compact")
+    result = compare("compact", [("compact", records)], 87375, m0="legacy", m1="fast")
+    assert result["batches"] == 12 and result["matches"] == 384 and result["shape_mismatches"] == 0
+    write_csv("compact_batches", [dict(batch=r["batch"], mode=r["mode"], **detail(r)) for r in records])
+    (OUT / "compact.json").write_text(json.dumps(result, indent=2))
+
+
 def main():
     global exam
+    if (RUN / "compact.jsonl").exists():
+        compact_comparison()
+        if not (RUN / "exam.jsonl").exists():
+            return
     exam = rows("exam")
     assert len(exam) in (264, 528, 792, 1056, 1319)
     nbatches = len(set(r["batch"] for r in exam))

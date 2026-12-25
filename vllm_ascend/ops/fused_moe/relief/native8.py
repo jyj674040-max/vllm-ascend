@@ -81,7 +81,7 @@ def switch(name):
     global mode
     if plans is None:
         raise RuntimeError("Enable relief_passes=1 and load a static placement first")
-    if name not in ("calibrate", "default", "fast", "audit", "serial", "parallel"):
+    if name not in ("calibrate", "default", "legacy", "fast", "audit", "serial", "parallel"):
         raise ValueError(name)
     if calib:
         result = torch.stack(calib).cpu().numpy().reshape(-1, 48, 18)
@@ -128,7 +128,7 @@ def dispatch(kw, layer):
     assert not kw["comm_alg"] and 1 <= n <= 64
     mask = kw.get("x_active_mask")
     stats["calls"] += 1
-    variant = {"audit": 2, "fast": 4, "serial": 1, "parallel": 2}[mode]
+    variant = {"legacy": 4, "audit": 5, "fast": 6, "serial": 7, "parallel": 5}[mode]
     z, aux, cnt, ep, mapped, trace = launch(x, ids, kw["group_ep"], rank, variant, mask, plans[layer])
     if mode == "audit":
         valid = mask.clone() if mask is not None else torch.ones(n, dtype=torch.bool, device=x.device)

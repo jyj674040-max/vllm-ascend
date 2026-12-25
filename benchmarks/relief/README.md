@@ -30,11 +30,12 @@ weights=/path/to/Qwen3-30B-A3B
 bash tools/relief/build8.sh
 bash tools/relief/check8.sh
 bash tools/relief/run8.sh --weights "$weights" --suite smoke
+bash tools/relief/run8.sh --weights "$weights" --suite compare
 bash tools/relief/run8.sh --weights "$weights" --suite full
 ```
 
 The operator check compares physical IDs, expert counts, and masked Combine
-outputs for 48 layouts, four modes and eight ranks. The smoke suite runs
+outputs for 48 layouts, seven modes and eight ranks. The smoke suite runs
 paired generations, routing audits and top-5 logprob comparisons. The full
 suite adds fixed-length generation, natural EOS and queued GSM8K evaluation.
 The input digest, batch indices and lengths live in `configs/prompts.json`.
@@ -75,6 +76,54 @@ controlled comparisons.
 * `csrc/mc2/relief_ep8` uses AIV 0 for distributed counts and integer quotas.
   Other AIVs send fixed routes, then send remapped replica routes. Native MC2
   handles reception and Combine consumes the new physical IDs in top-k order.
-* `default` uses native dispatch. `fast` runs staged dispatch. The instrumented
-  `serial` and `parallel` variants isolate overlap with the second fixed-route
-  send wave. `audit` saves data for an independent CPU routing check.
+* `default` uses the native op. `legacy` runs the previous 144-count staged
+  kernel. `fast` runs the compact kernel. Neither Relief timing arm writes
+  a trace. `audit` and `parallel` instrument the compact schedule. The
+  diagnostic `serial` retains a barrier after each fixed send wave, with
+  the first wave still overlapping count exchange.
+
+## Compact exchange and comparison
+
+Rebuild the library and use the updated Python code together on **all eight
+ranks**. Do not mix binaries or schedules in one group. The first 1,024 plan
+words retain the old layout. The 1,120-word plan adds indices for gathering
+the local histogram and scattering global totals into solver order.
+
+With 16 extras at most 32 physical slots can be replicated. Each source
+publishes 32 slot counts and the eight destination loads, including all
+singleton routes. Distinct singleton slots fill unused vector lanes. Each
+peer gets 160 bytes of counts and a separate 32-byte readiness block. The
+data writes complete before the flags are posted. Every source still
+contributes to the solve. Native reception completes before a bank is
+reused. Independent fixed sends can progress through both waves while AIV
+0 exchanges counts and computes the map. The remaining local barrier
+precedes the read of mapped IDs. Each source slot advances a private
+cursor over its own logical expert's quotas, in the original stable order.
+
+The `compare` suite checks token equality during warmup, runs the audit
+and logprob checks, then alternates `legacy` and `fast` on 12 fixed-length
+paired batches. Inspect `metrics/compact.json` for aggregated TPS, TPOT and
+TTFT, paired bootstrap intervals and token matches. The full suite also
+compares native dispatch and the compact kernel on natural and queued
+requests. The compact audit reports per-rank median cycles for packing,
+publication, flag polling, receive/clear and mapping synchronization in
+`metrics/audit.json`. These are local elapsed cycles, including waiting.
+Earlier fixed sends may reduce the measured intersection with the solver.
+
+## Local correctness replay on one device
+
+After configuring the build, select one free device and run the optional
+test target from the repository root. Each optional audit directory must
+contain `placement8.json` and all eight `audit_*.npz` files.
+
+```bash
+cmake --build build/ep8 --target replay8
+python -m benchmarks.relief.replay8
+python -m benchmarks.relief.replay8 --audit /path/to/saved/run
+```
+
+Eight AIVs emulate the sources in local device memory using the same
+packing, flag exchange, quota and remapping code. The test compares IDs
+with a CPU implementation and any recorded outputs. It checks the final
+packets and cleared flags. Only an EP8 run can validate remote visibility,
+native dispatch, Combine and end-to-end performance.

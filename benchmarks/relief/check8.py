@@ -102,7 +102,7 @@ for step, n in enumerate([8, 1, 2, 4, 7, 9, 16, 32, 8, 1, 8, 1, 4, 3, 7, 8, 1, 8
     torch.npu.synchronize()
     if r == 0:
         print(f"NATIVE {step} {n} {out[3].tolist()}")
-    for mode in [0, 2, 1, 4]:
+    for mode in [0, 2, 1, 4, 5, 7, 6]:
         z, aux, cnt, ep, mapped, trace = ns["launch"](x, ids, name, r, mode, mask, plan)
         torch.npu.synchronize()
         print(f"LAUNCH rank={r} step={step} mode={mode} cnt={cnt[-1].item()}")
@@ -114,7 +114,12 @@ for step, n in enumerate([8, 1, 2, 4, 7, 9, 16, 32, 8, 1, 8, 1, 4, 3, 7, 8, 1, 8
         arr = (z, out[1], aux, cnt, ep, out[5], out[6])
         val = combine(project(arr), mapped, w, arr)
         assert torch.equal(val[: sum(active[r])], y[: sum(active[r])]), (r, step, mode, (val - y).abs().max())
-        if mode in (1, 2):
+        if mode == 6:
+            assert trace.numel() == 0
+        if mode in (5, 7):
+            stamps = trace[0].cpu().numpy()[[1, 12, 13, 14, 15, 3, 8, 9, 4, 2]]
+            assert (np.diff(stamps) >= 0).all(), stamps
+        if mode in (1, 2, 5, 7):
             times = trace.cpu().numpy()
             a, b = times[0, 8:10]
             hit = any(row[8] > 0 and min(b, row[2]) > max(a, row[1]) for row in times[1:])

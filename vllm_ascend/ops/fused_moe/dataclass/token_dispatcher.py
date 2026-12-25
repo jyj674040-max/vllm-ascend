@@ -42,7 +42,6 @@ class MoEMC2CombineMetadata:
     assist_info_for_combine: torch.Tensor
     expand_scales: torch.Tensor | None
     quant: MoEQuantParams
-    relief_layer_idx: int = -1
     mc2_mask: torch.Tensor | None = None
 
 
@@ -73,6 +72,7 @@ class MoETokenDispatchInput:
     topk_ids: torch.Tensor
     routing: MoeRouterInput
     quant: MoEQuantParams
+    relief_layer_idx: int = -1
 
 
 @dataclass(frozen=True, slots=True)

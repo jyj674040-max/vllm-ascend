@@ -60,13 +60,21 @@ def run(suite, weights, placement):
         calibrate(llm, bench, questions)
         return
     warm = {}
-    for m in ("default", "audit", "fast", "serial", "parallel"):
+    for m in ("default", "audit", "legacy", "fast", "serial", "parallel"):
         t = bench.timed(10, m, 8)
         warm[m] = t
         print("SMOKE", m, t["workers"][0], flush=True)
         assert t["ids"] == warm["default"]["ids"]
     Path("warm.json").write_text(json.dumps(warm))
     bench.probability()
+    if suite in ("compare", "full"):
+        bench.experiment(
+            "compact",
+            32,
+            [1, 5, 9, 13, 17, 21, 25, 29, 33, 37, 39, 40],
+            ["legacy", "fast"],
+            87375,
+        )
     if suite == "full":
         bench.experiment(
             "ablation",
@@ -82,7 +90,7 @@ def run(suite, weights, placement):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--suite", choices=["smoke", "full", "calibrate"], default="full")
+    parser.add_argument("--suite", choices=["smoke", "compare", "full", "calibrate"], default="full")
     parser.add_argument("--weights", type=Path, required=True)
     parser.add_argument("--placement", type=Path)
     run(**vars(parser.parse_args()))

@@ -29,7 +29,7 @@ def plan_cpu(layout):
             colors[c].append([first, second, 144 + u, 144 + v])
             extra.append(second)
     assert len(extra) == 16 and 4 <= len(colors) <= 16
-    plan = np.zeros(1024, dtype=np.int32)
+    plan = np.zeros(1120, dtype=np.int32)
     plan[:720] = np.r_[sizes[layout] > 1, slots, inv, start[layout[slots]], end[layout[slots]]]
     groups = plan[720:976].reshape(16, 4, 4)
     groups[:] = np.arange(152, 168).reshape(4, 4)
@@ -37,6 +37,13 @@ def plan_cpu(layout):
         groups[c, :, : len(rows)] = np.array(rows).T
     plan[976:992] = extra
     plan[992] = len(colors)
+    # At most 32 physical slots belong to replicated experts. Fill the unused
+    # lanes with distinct singleton slots so vector scatters never alias.
+    hot = np.flatnonzero(sizes[layout] > 1)
+    cold = np.flatnonzero(sizes[layout] == 1)
+    physical = np.r_[hot, cold[: 32 - len(hot)]]
+    plan[1024:1056] = physical
+    plan[1056:1096] = np.r_[inv[physical], 144 + np.arange(8)]
     return plan
 
 

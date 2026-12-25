@@ -7,19 +7,19 @@ public:
         reliefPlan_.SetGlobalBuffer((__gm__ int32_t*)plan);
         mapped_.SetGlobalBuffer((__gm__ int32_t*)mapped);
         if (mode) {
-            trace_.SetGlobalBuffer((__gm__ int64_t*)cycles + 12*aivId_);
+            if (mode != 6) trace_.SetGlobalBuffer((__gm__ int64_t*)cycles + (mode >= 5 ? 16 : 12)*aivId_);
             planLocal_ = buf.Get<int32_t>();
         }
     }
 private:
     int reliefMode_{0};
     int phase_{0};
-    // UB word offsets: 0..1023 plan, 1024..2175 eight histograms, 2176..2247
+    // Legacy UB word offsets: 0..1023 plan, 1024..2175 eight histograms, 2176..2247
     // flags, 2304..2471 quotas/loads, 2496..2639 cursors, 3072..5119 IDs.
     LocalTensor<int32_t> planLocal_;
     GlobalTensor<int32_t> reliefPlan_, mapped_;
     GlobalTensor<int64_t> trace_;
-    uint64_t ticks_[12]{};
+    uint64_t ticks_[16]{};
     __aicore__ inline void SolveAndRemap(int n,int rank) {
         auto w=planLocal_;
         auto state=w[2304];
@@ -60,6 +60,14 @@ private:
     __aicore__ inline void ExchangeCounts()
     {
         constexpr int S=144, R=8, OFF=32768;
+        if (reliefMode_ >= 5) {
+            GlobalTensor<int32_t> windows[R];
+            for (int d = 0; d < R; ++d) {
+                windows[d].SetGlobalBuffer((__gm__ int32_t*)(GetWindStateAddrByRankId(d) + OFF));
+            }
+            ReliefCompact::exchange(planLocal_, epRankId_, sendToMoeExpTokenCnt_, windows, ticks_);
+            return;
+        }
         auto temp=planLocal_[1024];
         auto workIds=planLocal_[3072];
 
@@ -101,7 +109,11 @@ private:
     {
         auto workIds=planLocal_[3072];
         ticks_[3]=GetSystemCycle();
-        SolveAndRemap(sendToMoeExpTokenCnt_,epRankId_);
+        if (reliefMode_ >= 5) {
+            ReliefCompact::remap(planLocal_, epRankId_, sendToMoeExpTokenCnt_, ticks_);
+        } else {
+            SolveAndRemap(sendToMoeExpTokenCnt_,epRankId_);
+        }
         PipeBarrier<PIPE_ALL>();
         ticks_[4]=GetSystemCycle();
         DataCopy(mapped_,workIds,expertIdsCnt_);
@@ -140,24 +152,28 @@ private:
         activeMaskBsCnt_=axisBS_;
         sendToMoeExpTokenCnt_=expertIdsCnt_;
         if (isTokenMaskFlag_) TokenActiveMaskCal();
-        DataCopy(planLocal_,reliefPlan_,aivId_==0 ? 1024 : 144);
+        int planWords = reliefMode_ >= 5 ? ReliefCompact::PLAN : 1024;
+        DataCopy(planLocal_, reliefPlan_, aivId_ == 0 ? planWords : 144);
         if (aivId_==0) DataCopy(planLocal_[3072],expertIdsGMTensor_,expertIdsCnt_);
         else if (reliefMode_!=3) DataCopy(expertIdsTensor_,expertIdsGMTensor_,expertIdsCnt_);
         PipeBarrier<PIPE_ALL>();
         ticks_[0]=GetSystemCycle();
-        // Only the rank-local barrier follows the remote histogram exchange.
-        // AIV 0 starts the integer pass when the remaining fixed routes start
-        // moving. No sleep or host-side scheduling between the two waves.
-        if (aivId_==0) ExchangeCounts();
-        else if (reliefMode_!=3) FixedSend(true);
-        PipeBarrier<PIPE_ALL>();
-        SyncAll<true>();
-        if (reliefMode_==1) {
+        // Fixed routes read only the original IDs. In compact parallel mode
+        // both waves can proceed independently of the counter and solver.
+        bool independent = reliefMode_ == 5 || reliefMode_ == 6;
+        if (aivId_ == 0) ExchangeCounts();
+        else if (reliefMode_ != 3) FixedSend(true);
+        if (!independent) {
+            PipeBarrier<PIPE_ALL>();
+            SyncAll<true>();
+        }
+        if (reliefMode_ == 1 || reliefMode_ == 7) {
             FixedSend(false);
             SyncAll<true>();
         }
-        if (aivId_==0) SolveAndPublish();
-        else if (reliefMode_==2 || reliefMode_==4) FixedSend(false);
+        if (aivId_ == 0) SolveAndPublish();
+        else if (independent || reliefMode_ == 2 || reliefMode_ == 4) FixedSend(false);
+        // Publish mapped IDs only after fixed sends and the GM write finish.
         PipeBarrier<PIPE_ALL>();
         SyncAll<true>();
         DataCopy(expertIdsTensor_,mapped_,expertIdsCnt_);
@@ -168,10 +184,11 @@ private:
         PipeBarrier<PIPE_ALL>();
         ticks_[6]=GetSystemCycle();
         ticks_[11]=ticks_[7]-ticks_[10];
-        if (reliefMode_==4) return;
+        if (reliefMode_ == 4 || reliefMode_ == 6) return;
+        int width = reliefMode_ >= 5 ? 16 : 12;
         auto t=gatherMaskTBuf_.template Get<int64_t>();
-        for (int j=0;j<12;j++) t.SetValue(j,ticks_[j]);
+        for (int j=0;j<width;j++) t.SetValue(j,ticks_[j]);
         SyncFunc<AscendC::HardEvent::S_MTE3>();
-        DataCopy(trace_,t,12);
+        DataCopy(trace_,t,width);
         SyncFunc<AscendC::HardEvent::MTE3_S>();
     }

@@ -73,7 +73,8 @@ assert np.array_equal(after.cumsum(-1), get("counts"))
 peak0 = before.sum(-1).max(-1)
 peak1 = after.sum(-1).max(-1)
 assert (peak1 <= peak0).all()
-t = get("trace")
+trace = get("trace")
+t = trace[..., :12]
 solver = t[:, :, 0, :]
 send = t[:, :, 1:, :]
 fixed = np.stack([np.r_[np.bincount(row)[row] == 1, False][x] for row, x in zip(layout[np.arange(len(ids)) % 48], ids)])
@@ -97,6 +98,26 @@ s = dict(
     fixed_remote=int(remote.sum()),
     replicated=int(((ids < 144) & ~fixed).sum()),
 )
+if trace.shape[-1] == 16:
+    # Use intervals on each individual device. Cross-rank clocks need not agree.
+    times = trace[:, :, 0, :]
+    s["compact_cycles"] = {}
+    for name, start, stop in [
+        ("histogram_pack", 1, 12),
+        ("publish", 12, 13),
+        ("wait_ready", 13, 14),
+        ("receive_clear", 14, 15),
+        ("before_solve", 15, 3),
+        ("mapping_publish", 4, 2),
+        ("after_publish_to_send", 2, 5),
+    ]:
+        elapsed = times[:, :, stop] - times[:, :, start]
+        assert np.all(elapsed >= 0)
+        s["compact_cycles"][name] = {
+            "p50": float(np.median(elapsed)),
+            "p95": float(np.percentile(elapsed, 95)),
+            "rank_p50": np.median(elapsed, axis=0).tolist(),
+        }
 s["color_histogram"] = np.bincount(plans[:, 992]).tolist()
 s["replicated_fraction"] = s["replicated"] / s["valid"]
 s["migration_fraction"] = s["moves"] / s["valid"]

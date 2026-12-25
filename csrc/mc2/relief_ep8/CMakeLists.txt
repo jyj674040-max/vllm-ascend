@@ -39,7 +39,7 @@ add_custom_command(OUTPUT "${GENERATED}"
     COMMAND "${PATCH}" -s --batch --fuzz=0 -o "${GENERATED}" "${OPS_TRANSFORMER_ROOT}/${HEADER}"
             -i "${CMAKE_CURRENT_SOURCE_DIR}/op_kernel/dispatch.patch"
     DEPENDS "${OPS_TRANSFORMER_ROOT}/${HEADER}" op_kernel/dispatch.patch VERBATIM)
-function(ascend_operator name host kernel)
+function(ascend_object name kernel)
     set(object "${CMAKE_CURRENT_BINARY_DIR}/${name}_kernel.o")
     add_custom_command(OUTPUT "${object}"
         COMMAND "${BISHENG}" -O3 -std=c++17 -fPIC -c --npu-arch=dav-3510 --cce-auto-sync=off
@@ -49,10 +49,16 @@ function(ascend_operator name host kernel)
             "-I${ASC}/include" "-I${ASC}/include/hcomm" "-I${ASC}/pkg_inc" "-I${ASC}/pkg_inc/base"
             "${kernel}" -o "${object}"
         DEPENDS "${kernel}" ${ARGN} VERBATIM)
-    add_library(${name} SHARED "${host}" "${object}")
+    set(${name}_object "${object}" PARENT_SCOPE)
 endfunction()
-ascend_operator(dispatch8 op_host/dispatch.cpp "${CMAKE_CURRENT_SOURCE_DIR}/op_kernel/entry.asc"
-    "${GENERATED}" common/abi.h op_kernel/solve.h op_kernel/stages.h)
+ascend_object(dispatch8 "${CMAKE_CURRENT_SOURCE_DIR}/op_kernel/entry.asc"
+    "${GENERATED}" common/abi.h op_kernel/solve.h op_kernel/compact.h op_kernel/stages.h)
+add_library(dispatch8 SHARED op_host/dispatch.cpp "${dispatch8_object}")
 target_link_libraries(dispatch8 PRIVATE opapi_transformer nnopbase)
 set_target_properties(dispatch8 PROPERTIES PREFIX "")
 install(TARGETS dispatch8 LIBRARY DESTINATION "${OUTPUT_DIR}")
+
+# Explicit test target only. Never install a replay kernel into the plugin.
+ascend_object(replay8 "${CMAKE_CURRENT_SOURCE_DIR}/op_kernel/replay.asc" op_kernel/solve.h op_kernel/compact.h)
+add_library(replay8 SHARED EXCLUDE_FROM_ALL "${replay8_object}")
+set_target_properties(replay8 PROPERTIES PREFIX "" LINKER_LANGUAGE CXX)

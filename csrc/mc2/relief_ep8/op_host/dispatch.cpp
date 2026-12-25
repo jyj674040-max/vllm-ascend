@@ -18,11 +18,11 @@ Output execute(const Tensor& x, const Tensor& ids, const Tensor& ctx, const Tens
     i32(ids); i32(ctx); i32(plan); i32(workspace);
     constexpr int nr=1;
     if (mask) TORCH_CHECK(mask->device()==x.device() && mask->scalar_type()==at::kBool && mask->is_contiguous() && mask->numel()==x.size(0));
-    TORCH_CHECK(rank>=0 && rank<8 && blocks==64 && mode>=0 && mode<=4);
+    TORCH_CHECK(rank>=0 && rank<8 && blocks==64 && mode>=0 && mode<=7);
     TORCH_CHECK(capacity>0 && capacity<=64 && x.size(0)>0 && x.size(0)/nr<=capacity);
     TORCH_CHECK(x.dim()==2 && x.size(1)==2048 && x.scalar_type()==at::kBFloat16 && x.is_contiguous());
     TORCH_CHECK(ids.dim()==2 && ids.size(0)==x.size(0) && ids.size(1)==8);
-    TORCH_CHECK(plan.numel()==1024 && ctx.numel()>=20 && workspace.numel()>=nr*4*1024*1024);
+    TORCH_CHECK((plan.numel()==1120 || (mode<5 && plan.numel()==1024)) && ctx.numel()>=20 && workspace.numel()>=nr*4*1024*1024);
     TORCH_CHECK(bytes>=2*(1052672L+capacity*152*4608L) && bytes<=INT32_MAX && bytes%1024==0,
                 "MC2 window does not fit this capacity");
     int64_t maxRows=nr*capacity*64;
@@ -31,7 +31,7 @@ Output execute(const Tensor& x, const Tensor& ids, const Tensor& ctx, const Tens
     auto counts=at::empty({18*nr},ids.options().dtype(at::kLong));
     auto ep=at::empty({144*nr},ids.options());
     auto mapped=mode>0?at::empty_like(ids):ids;
-    auto cycles=at::empty({mode>0?blocks*nr:0,12},counts.options());
+    auto cycles=at::empty({mode>0 && mode!=6?blocks*nr:0,mode>=5?16:12},counts.options());
     auto ptr=[](const Tensor& t){return static_cast<uint8_t*>(t.data_ptr());};
     Args a={ptr(x),ptr(ids),ptr(ctx),ptr(plan),ptr(expanded),ptr(assist),ptr(counts),ptr(ep),ptr(workspace),
             ptr(mapped),ptr(cycles),mask ? ptr(*mask) : nullptr,int(rank),int(x.size(0)/nr),int(capacity),int(mode),int(bytes),int(blocks)};
